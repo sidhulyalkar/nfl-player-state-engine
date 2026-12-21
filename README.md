@@ -43,13 +43,19 @@ A green frontend build is not a release verdict. Production projections, current
 
 ## The product
 
-The React 19 + Express 5 workspace lives in `apps/gemini-fantasy-console` and exposes five first-class surfaces:
+The React 19 + Express 5 workspace lives in `apps/gemini-fantasy-console` and exposes nine first-class surfaces (v0.18 packaging correction — earlier README undercounted):
 
 1. **Draft Room** — best-pick-now guidance, league-specific value, room survival, wait cost, roster fit, candidate comparison, and qualification state.
 2. **Player Intelligence** — league-aware player dossiers, projection geometry, replacement economics, market context, historical replay, and research-only shadow analysis.
 3. **NFL Hub / League OS** — current roster/depth/schedule truth, source health, roster movement, lineups, waivers, trades, and league state.
 4. **Portfolio** — cross-league player, team, starter, and position exposure with canonical identity diagnostics.
 5. **Model Observatory** — calibration, drift, evidence artifacts, challenger evaluation, provenance, and explicit promotion blockers.
+6. **RedZone Companion** (`?workspace=sunday`) — honest Sunday snapshot board: public snapshot/stale-source badged, manual refresh, score deltas only. Not a live play feed.
+7. **GameDay Lab** (`?workspace=gameday`) — replay and football-IQ surfaces.
+8. **League OS** (`?workspace=league`) — trades, waivers, lineup.
+9. **Performance / Showcase** (`?workspace=showcase`) — model vs experts.
+
+One-click demo front door: `?demo` opens Player Intelligence on the synthetic demo league (badged as such; no server-side league calculations are fabricated). Visual language and chart catalogue: [`VISUALS.md`](VISUALS.md).
 
 Useful deep links:
 
