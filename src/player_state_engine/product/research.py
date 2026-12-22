@@ -71,6 +71,11 @@ def _diagnostic_row(data: pd.DataFrame, **labels: object) -> dict[str, object]:
         "mean_interval_width": float(np.mean(interval_width)),
         "lower_miss_rate": float(np.mean(actual < q10)),
         "upper_miss_rate": float(np.mean(actual > q90)),
+        # Empirical quantile coverage: share of outcomes at or below each
+        # emitted quantile. Nominal targets are 0.10 / 0.50 / 0.90.
+        "coverage_q10": float(np.mean(actual <= q10)),
+        "coverage_q50": float(np.mean(actual <= q50)),
+        "coverage_q90": float(np.mean(actual <= q90)),
         "pinball_q10": _pinball(actual, q10, 0.10),
         "pinball_q50": _pinball(actual, q50, 0.50),
         "pinball_q90": _pinball(actual, q90, 0.90),
@@ -85,6 +90,64 @@ def _diagnostic_row(data: pd.DataFrame, **labels: object) -> dict[str, object]:
         ),
         "mean_interval_score_80": float(np.mean(interval_score)),
         "crossed_quantile_rate_before_repair": float(np.mean(crossed)),
+    }
+
+
+def _row_pinball(data: pd.DataFrame) -> np.ndarray:
+    """Per-row mean pinball across q10/q50/q90 (quantiles sorted as in diagnostics)."""
+    actual = pd.to_numeric(data["actual"], errors="coerce").to_numpy(dtype=float)
+    ordered = np.sort(
+        np.column_stack(
+            [
+                pd.to_numeric(data[column], errors="coerce").to_numpy(dtype=float)
+                for column in ("q10", "q50", "q90")
+            ]
+        ),
+        axis=1,
+    )
+    losses = []
+    for index, quantile in enumerate((0.10, 0.50, 0.90)):
+        residual = actual - ordered[:, index]
+        losses.append(np.maximum(quantile * residual, (quantile - 1.0) * residual))
+    return np.mean(losses, axis=0)
+
+
+def _comparison_row(
+    paired: pd.DataFrame, *, challenger: str, **labels: object
+) -> dict[str, object] | None:
+    """Paired champion-vs-challenger pinball effect on identical player-weeks.
+
+    Effect is challenger minus champion mean pinball: positive means the
+    champion had lower quantile loss on the same rows. The interval is a
+    paired normal approximation; player-week rows are correlated, so it is
+    descriptive, not inferential (badged NOT VALIDATED by callers).
+    """
+    clean = paired.dropna(
+        subset=["actual", "champion_pinball", "challenger_pinball"]
+    )
+    clean = clean.loc[
+        np.isfinite(clean["champion_pinball"].to_numpy(dtype=float))
+        & np.isfinite(clean["challenger_pinball"].to_numpy(dtype=float))
+    ]
+    if len(clean) < 2:
+        return None
+    difference = (
+        clean["challenger_pinball"].to_numpy(dtype=float)
+        - clean["champion_pinball"].to_numpy(dtype=float)
+    )
+    effect = float(np.mean(difference))
+    standard_error = float(np.std(difference, ddof=1) / np.sqrt(len(difference)))
+    return {
+        **labels,
+        "challenger": challenger,
+        "paired_rows": int(len(clean)),
+        "champion_mean_pinball": float(np.mean(clean["champion_pinball"])),
+        "challenger_mean_pinball": float(np.mean(clean["challenger_pinball"])),
+        "pinball_effect_challenger_minus_champion": effect,
+        "ci95_low": effect - 1.96 * standard_error,
+        "ci95_high": effect + 1.96 * standard_error,
+        "champion_80_coverage": float(np.mean(clean["champion_covered"])),
+        "challenger_80_coverage": float(np.mean(clean["challenger_covered"])),
     }
 
 
@@ -245,7 +308,7 @@ class ResearchArtifacts:
     ) -> dict[str, object]:
         """Summarize frozen out-of-sample calibration without changing model authority."""
 
-        data, path, actual_column, _q_columns, selected_method = self._prediction_frame(
+        data, path, actual_column, q_columns, selected_method = self._prediction_frame(
             source="benchmark",
             target=target,
             method=method,
@@ -276,6 +339,19 @@ class ResearchArtifacts:
             )
             if pd.notna(season) and len(group) >= minimum_rows
         ]
+        comparison, artifact_rows = self._method_comparison(
+            path=path,
+            q_columns=q_columns,
+            actual_column=actual_column,
+            champion=selected_method,
+            minimum_rows=minimum_rows,
+        )
+        seasons = sorted(
+            {
+                int(season)
+                for season in pd.to_numeric(data["season"], errors="coerce").dropna().unique()
+            }
+        )
         return {
             "data_mode": "HISTORICAL_BACKTEST",
             "authority": "diagnostic_only",
@@ -283,12 +359,103 @@ class ResearchArtifacts:
             "method": selected_method,
             "target": target,
             "minimum_rows": int(minimum_rows),
-            "artifact": artifact_metadata(path, row_count=len(data)),
+            # row_count is every method row in the frozen artifact;
+            # method_rows is the champion slice these diagnostics score.
+            "artifact": {
+                **artifact_metadata(path, row_count=artifact_rows),
+                "method_rows": int(len(data)),
+            },
+            "evidence": {
+                "badge": "DERIVED",
+                "inputs": "OBSERVED",
+                "basis": (
+                    "Computed from the frozen historical backtest artifact "
+                    "committed in this repository; outcomes are observed, "
+                    "metrics are derived. Not a live or prospective result."
+                ),
+                "window": {
+                    "seasons": seasons,
+                    "season_min": seasons[0] if seasons else None,
+                    "season_max": seasons[-1] if seasons else None,
+                },
+                "rows_evaluated": overall.get("rows", 0),
+                "comparison_badge": "DERIVED" if comparison else "UNAVAILABLE",
+                "comparison_ci_badge": "NOT VALIDATED",
+                "comparison_ci_note": (
+                    "Paired normal-approximation interval on player-week rows; "
+                    "rows are correlated, so the interval is descriptive, "
+                    "not an inferential confidence interval."
+                ),
+            },
             "overall": overall,
             "by_position": by_position,
             "by_season": by_season,
             "by_position_season": by_position_season,
+            "method_comparison": comparison,
         }
+
+    def _method_comparison(
+        self,
+        *,
+        path: Path,
+        q_columns: list[str],
+        actual_column: str,
+        champion: str,
+        minimum_rows: int,
+    ) -> tuple[list[dict[str, object]], int]:
+        """Champion vs every other method in the same frozen artifact, paired
+        on (season, week, player_id). Empty when no challenger rows pair up —
+        callers must surface that as UNAVAILABLE, never as a zero effect."""
+        raw = _read_artifact(path)
+        artifact_rows = len(raw)
+        if actual_column not in raw.columns or "method" not in raw.columns:
+            return [], artifact_rows
+        frame = raw.copy()
+        frame["q10"] = pd.to_numeric(frame[q_columns[0]], errors="coerce")
+        frame["q50"] = pd.to_numeric(frame[q_columns[1]], errors="coerce")
+        frame["q90"] = pd.to_numeric(frame[q_columns[2]], errors="coerce")
+        frame["actual"] = pd.to_numeric(frame[actual_column], errors="coerce")
+        frame["position"] = frame["position"].astype(str).str.upper()
+        frame["pinball"] = _row_pinball(frame)
+        ordered = np.sort(frame[["q10", "q50", "q90"]].to_numpy(dtype=float), axis=1)
+        frame["covered"] = (frame["actual"].to_numpy(dtype=float) >= ordered[:, 0]) & (
+            frame["actual"].to_numpy(dtype=float) <= ordered[:, 2]
+        )
+        keys = ["season", "week", "player_id"]
+        champion_frame = frame.loc[frame["method"].astype(str).eq(champion)]
+        rows: list[dict[str, object]] = []
+        challengers = sorted(set(frame["method"].astype(str)) - {champion})
+        for challenger in challengers:
+            challenger_frame = frame.loc[frame["method"].astype(str).eq(challenger)]
+            paired = champion_frame.merge(
+                challenger_frame,
+                on=keys,
+                suffixes=("_champion", "_challenger"),
+            )
+            if paired.empty:
+                continue
+            paired = paired.rename(
+                columns={
+                    "actual_champion": "actual",
+                    "pinball_champion": "champion_pinball",
+                    "pinball_challenger": "challenger_pinball",
+                    "covered_champion": "champion_covered",
+                    "covered_challenger": "challenger_covered",
+                    "position_champion": "position",
+                }
+            )
+            overall = _comparison_row(paired, challenger=challenger, scope="overall")
+            if overall is not None:
+                rows.append(overall)
+            for position, group in paired.groupby("position", sort=True):
+                if len(group) < minimum_rows:
+                    continue
+                row = _comparison_row(
+                    group, challenger=challenger, scope="position", position=str(position)
+                )
+                if row is not None:
+                    rows.append(row)
+        return rows, artifact_rows
 
 
 def team_context_response(

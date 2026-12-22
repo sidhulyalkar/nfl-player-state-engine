@@ -446,10 +446,18 @@ def install_intelligence_routes(
                 "target": target,
                 "method": method,
                 "error": str(exc),
+                "evidence": {
+                    "badge": "UNAVAILABLE",
+                    "inputs": "UNAVAILABLE",
+                    "basis": "Frozen backtest artifact could not be read; no metrics are shown.",
+                    "comparison_badge": "UNAVAILABLE",
+                    "comparison_ci_badge": "UNAVAILABLE",
+                },
                 "overall": {},
                 "by_position": [],
                 "by_season": [],
                 "by_position_season": [],
+                "method_comparison": [],
             }
         artifacts = summary.get("artifacts", {})
         available = sum(
