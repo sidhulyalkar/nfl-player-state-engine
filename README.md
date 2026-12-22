@@ -20,18 +20,17 @@ cd ../..
 python scripts/check_draft_checkout.py
 ```
 
-Run locally in two terminals:
+Run locally (one command; starts the Python API on :8000 and the frontend
+on :3000 — the frontend proxies `/api/pse` to :8000, so `npm run dev` alone
+leaves every fetch at 502):
 
 ```bash
-# Terminal 1
-python -m player_state_engine.api
-
-# Terminal 2
-cd apps/gemini-fantasy-console
-npm run dev
+bash scripts/run-local.sh
 ```
 
-Then open `http://localhost:3000`.
+Then open `http://localhost:3000/?demo` or
+`http://localhost:3000/?workspace=sunday`. Verify
+`http://localhost:3000/api/health` reports `"pse_api":"ok"`.
 
 Before using the board for a real draft, run the strict data-plane check:
 
