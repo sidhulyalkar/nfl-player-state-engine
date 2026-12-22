@@ -68,38 +68,149 @@ def _text(frame: pd.DataFrame, names: Iterable[str], *, upper: bool = False) -> 
     return _clean_text(frame[column], upper=upper)
 
 
-def _latest_per_player(frame: pd.DataFrame, *, source_name: str) -> pd.DataFrame:
+_TEMPORAL_COLUMNS = (
+    "dt",  # nflverse depth-chart point-in-time timestamp from 2025 onward
+    "date_modified",
+    "last_transaction_date",
+    "status_date",
+    "report_date",
+    "gameday",
+    "game_date",
+    "updated_at",
+)
+
+# Season-phase order for weekly-grain nflverse sources. Current injuries
+# releases carry no timestamp (``date_modified`` was dropped after 2024);
+# they are one row per player per week, with ``week`` running 1-18 for the
+# regular season and 19-22 through the postseason. The phase rank keeps the
+# ordering correct even for a source whose week numbering restarts per phase.
+_PHASE_RANK = {
+    "PRE": 0,
+    "REG": 1,
+    "POST": 2,
+    "WC": 2,
+    "DIV": 3,
+    "CON": 4,
+    "SB": 5,
+}
+
+
+def _ambiguous_duplicates(source_name: str, player_ids: Iterable[object], reason: str) -> ValueError:
+    examples = sorted({str(player_id) for player_id in player_ids})[:5]
+    return ValueError(
+        f"{source_name} contains ambiguous duplicate player identities {reason}: {examples}"
+    )
+
+
+def _latest_per_player(
+    frame: pd.DataFrame,
+    *,
+    source_name: str,
+    value_columns: Iterable[str] = (),
+) -> pd.DataFrame:
+    """Collapse to one row per player, keeping the latest observation.
+
+    Duplicate identities are resolved only by an explicit ordering the
+    source itself provides: a timestamp column when present, otherwise the
+    weekly grain (season phase, then week). Anything that ordering cannot
+    settle fails closed instead of guessing: duplicates with no ordering
+    field, a duplicated player whose ordering value is missing or
+    unrecognized, or -- for weekly-grain sources, whose grain is one row
+    per player per week -- conflicting rows tied at the latest week.
+    Timestamped sources may legitimately list a player more than once at
+    one instant (depth charts list multi-position players per position),
+    so their ties keep stable source order as before.
+    """
+
     if frame.empty:
         return frame.copy()
     data = frame.copy()
-    temporal = _first_present(
-        data,
-        (
-            "dt",  # nflverse depth-chart point-in-time timestamp from 2025 onward
-            "date_modified",
-            "last_transaction_date",
-            "status_date",
-            "report_date",
-            "gameday",
-            "game_date",
-            "updated_at",
-        ),
-    )
+    duplicated_ids = data.loc[
+        data["player_id"].duplicated(keep=False), "player_id"
+    ].unique()
+    if len(duplicated_ids) == 0:
+        return data
+    duplicated = data["player_id"].isin(duplicated_ids)
+
+    temporal = _first_present(data, _TEMPORAL_COLUMNS)
     if temporal is not None:
         data["__hub_time"] = pd.to_datetime(data[temporal], errors="coerce", utc=True)
+        unorderable = duplicated & data["__hub_time"].isna()
+        if unorderable.any():
+            raise _ambiguous_duplicates(
+                source_name,
+                data.loc[unorderable, "player_id"],
+                f"with missing {temporal} values that cannot be ordered",
+            )
         data = data.sort_values(
             ["player_id", "__hub_time"],
             kind="mergesort",
             na_position="first",
         )
         return data.drop_duplicates("player_id", keep="last").drop(columns=["__hub_time"])
-    duplicates = data["player_id"].astype(str).duplicated(keep=False)
-    if duplicates.any():
-        examples = sorted(data.loc[duplicates, "player_id"].astype(str).unique())[:5]
-        raise ValueError(
-            f"{source_name} contains ambiguous duplicate player identities without a temporal field: {examples}"
+
+    if "week" in data:
+        return _latest_weekly_per_player(
+            data,
+            source_name=source_name,
+            duplicated=duplicated,
+            value_columns=tuple(value_columns),
         )
-    return data
+
+    raise _ambiguous_duplicates(
+        source_name,
+        duplicated_ids,
+        "without a temporal field",
+    )
+
+
+def _latest_weekly_per_player(
+    data: pd.DataFrame,
+    *,
+    source_name: str,
+    duplicated: pd.Series,
+    value_columns: tuple[str, ...],
+) -> pd.DataFrame:
+    data["__hub_week"] = pd.to_numeric(data["week"], errors="coerce")
+    phase_column = _first_present(data, ("game_type", "season_type"))
+    if phase_column is None:
+        data["__hub_phase"] = 0
+    else:
+        phase = _clean_text(data[phase_column], upper=True)
+        data["__hub_phase"] = phase.map(_PHASE_RANK)
+    unorderable = duplicated & (data["__hub_week"].isna() | data["__hub_phase"].isna())
+    if unorderable.any():
+        raise _ambiguous_duplicates(
+            source_name,
+            data.loc[unorderable, "player_id"],
+            "with missing or unrecognized week/phase values that cannot be ordered",
+        )
+
+    order_columns = ["__hub_phase", "__hub_week"]
+    data = data.sort_values(
+        ["player_id", *order_columns],
+        kind="mergesort",
+        na_position="first",
+    )
+    latest = data.drop_duplicates("player_id", keep="last")
+    # A tie at a player's latest (phase, week) is only resolvable when the
+    # tied rows agree on every canonical value; conflicting same-week rows
+    # are upstream corruption, not a choice this layer may make.
+    tied = data.merge(
+        latest[["player_id", *order_columns]],
+        on=["player_id", *order_columns],
+        how="inner",
+    )
+    compare_columns = [column for column in value_columns if column in tied]
+    distinct = tied.drop_duplicates(["player_id", *compare_columns])
+    conflicting = distinct.loc[distinct["player_id"].duplicated(keep=False), "player_id"]
+    if len(conflicting):
+        raise _ambiguous_duplicates(
+            source_name,
+            conflicting,
+            "with conflicting rows tied at the latest week",
+        )
+    return latest.drop(columns=order_columns)
 
 
 def canonicalize_rosters(rosters: pd.DataFrame, *, season: int) -> pd.DataFrame:
@@ -137,7 +248,17 @@ def canonicalize_rosters(rosters: pd.DataFrame, *, season: int) -> pd.DataFrame:
     data["roster_status_provenance"] = provenance
 
     data = data.loc[data["player_id"].notna()].copy()
-    data = _latest_per_player(data, source_name="rosters")
+    data = _latest_per_player(
+        data,
+        source_name="rosters",
+        value_columns=(
+            "player_name",
+            "team",
+            "position",
+            "roster_status",
+            "roster_status_provenance",
+        ),
+    )
     return data[
         [
             "player_id",
@@ -171,23 +292,35 @@ def canonicalize_depth_charts(depth_charts: pd.DataFrame, *, season: int) -> pd.
     )
     data["depth_team"] = _text(data, ("team", "club_code", "recent_team"), upper=True)
     data = data.loc[data["player_id"].notna()].copy()
-    data = _latest_per_player(data, source_name="depth_charts")
+    data = _latest_per_player(
+        data,
+        source_name="depth_charts",
+        value_columns=("depth_rank", "depth_position", "depth_team"),
+    )
     return data[["player_id", "depth_rank", "depth_position", "depth_team"]].reset_index(drop=True)
+
+
+_INJURY_COLUMNS = [
+    "player_id",
+    "injury_status",
+    "practice_status",
+    "primary_injury",
+    # Which weekly report the state came from, so a stale last report is
+    # visible instead of masquerading as current.
+    "injury_week",
+    "injury_game_type",
+]
 
 
 def canonicalize_injuries(injuries: pd.DataFrame, *, season: int) -> pd.DataFrame:
     if injuries.empty:
-        return pd.DataFrame(
-            columns=["player_id", "injury_status", "practice_status", "primary_injury"]
-        )
+        return pd.DataFrame(columns=_INJURY_COLUMNS)
     data = injuries.copy()
     if "season" in data:
         data = data.loc[pd.to_numeric(data["season"], errors="coerce").eq(int(season))].copy()
     id_column = _first_present(data, ("gsis_id", "player_id", "player_gsis_id"))
     if id_column is None or data.empty:
-        return pd.DataFrame(
-            columns=["player_id", "injury_status", "practice_status", "primary_injury"]
-        )
+        return pd.DataFrame(columns=_INJURY_COLUMNS)
     data["player_id"] = _clean_text(data[id_column])
     data["injury_status"] = _text(
         data,
@@ -201,11 +334,21 @@ def canonicalize_injuries(injuries: pd.DataFrame, *, season: int) -> pd.DataFram
         data,
         ("report_primary_injury", "primary_injury", "injury"),
     )
+    data["injury_week"] = _numeric(data, ("week",))
+    data["injury_game_type"] = _text(data, ("game_type", "season_type"), upper=True)
     data = data.loc[data["player_id"].notna()].copy()
-    data = _latest_per_player(data, source_name="injuries")
-    return data[
-        ["player_id", "injury_status", "practice_status", "primary_injury"]
-    ].reset_index(drop=True)
+    data = _latest_per_player(
+        data,
+        source_name="injuries",
+        value_columns=(
+            "injury_status",
+            "practice_status",
+            "primary_injury",
+            "injury_week",
+            "injury_game_type",
+        ),
+    )
+    return data[_INJURY_COLUMNS].reset_index(drop=True)
 
 
 def _unique_id_map(
