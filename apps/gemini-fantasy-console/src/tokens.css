@@ -1,0 +1,57 @@
+/* v0.18 design tokens — Okabe-Ito colourblind-safe palette, single source.
+   Blue vs vermillion for opposing meaning; never green/red. Uncertainty is
+   encoded as lightness/width, not colour alone. */
+:root {
+  --oi-black: #000000;
+  --oi-orange: #e69f00;
+  --oi-sky: #56b4e9;
+  --oi-green: #009e73;
+  --oi-yellow: #f0e442;
+  --oi-blue: #0072b2;
+  --oi-vermillion: #d55e00;
+  --oi-purple: #cc79a7;
+  --viz-positive: var(--oi-blue);
+  --viz-negative: var(--oi-vermillion);
+  --viz-uncertainty: var(--oi-sky);
+  --viz-median: var(--oi-orange);
+  --badge-observed: var(--oi-blue);
+  --badge-derived: var(--oi-purple);
+  --badge-not-validated: var(--oi-orange);
+  --badge-unavailable: #8a8f98;
+}
+.evidence-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  padding: 2px 7px; border-radius: 999px; border: 1px solid currentColor;
+  text-transform: uppercase; white-space: nowrap;
+}
+.evidence-badge.observed { color: var(--badge-observed); }
+.evidence-badge.derived { color: var(--badge-derived); }
+.evidence-badge.not-validated { color: var(--badge-not-validated); }
+.evidence-badge.unavailable { color: var(--badge-unavailable); border-style: dashed; }
+.chart-shell { display: grid; gap: 8px; }
+.chart-shell-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chart-shell-summary { font-size: 12px; opacity: .85; margin: 0; }
+.chart-shell details { font-size: 12px; }
+.chart-shell table { border-collapse: collapse; width: 100%; }
+.chart-shell th, .chart-shell td { text-align: left; padding: 3px 8px 3px 0; }
+.chart-shell pre { overflow-x: auto; font-size: 11px; }
+.chart-shell-provenance { font-size: 11px; opacity: .7; }
+.distribution-strip { display: grid; gap: 4px; }
+.distribution-track { position: relative; height: 14px; border-radius: 7px;
+  background: color-mix(in srgb, var(--viz-uncertainty) 18%, transparent); }
+.distribution-band { position: absolute; top: 3px; height: 8px; border-radius: 4px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--viz-uncertainty) 45%, transparent),
+    var(--viz-uncertainty),
+    color-mix(in srgb, var(--viz-uncertainty) 45%, transparent)); }
+.distribution-median { position: absolute; top: 0; width: 3px; height: 14px;
+  border-radius: 2px; background: var(--viz-median); transform: translateX(-50%); }
+.distribution-scale { display: flex; justify-content: space-between; font-size: 11px; opacity: .75; }
+.vorp-waterfall { display: grid; gap: 5px; }
+.vorp-row { display: grid; grid-template-columns: 92px 1fr 52px; align-items: center; gap: 8px; font-size: 12px; }
+.vorp-bar-track { position: relative; height: 10px; }
+.vorp-bar { position: absolute; top: 1px; height: 8px; border-radius: 4px; }
+.vorp-bar.positive { background: var(--viz-positive); }
+.vorp-bar.negative { background: var(--viz-negative); }
+.vorp-zero { position: absolute; top: 0; width: 1px; height: 10px; background: currentColor; opacity: .5; }

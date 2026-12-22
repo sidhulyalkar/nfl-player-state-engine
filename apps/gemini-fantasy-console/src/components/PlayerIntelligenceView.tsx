@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { ModeBadge } from './ModeBadge';
+import { ChartShell, DistributionStrip, EvidenceBadge, VorpWaterfall } from './Evidence';
 import { ShadowLabPanel } from './ShadowLabPanel';
 
 function metric(value: number | null | undefined, digits = 1) {
@@ -161,10 +162,13 @@ export function PlayerIntelligenceView({
         <div className="intelligence-identity"><div className="badge-line"><span className={`position-tag ${String(playerPosition).toLowerCase()}`}>{playerPosition}</span><span className="eyebrow">{profile?.authority.production_projection_authoritative ? 'Production projection' : 'Player profile'}</span></div><h1>{playerName}</h1><p>{playerTeam}{profile?.player.owner_team_name ? ` · ${profile.player.owner_team_name}` : profile?.player.is_free_agent ? ' · Free agent' : ''}{profile?.player.age ? ` · age ${profile.player.age}` : ''}</p></div>
         <button className={`watch-button ${watched ? 'active' : ''}`} disabled={!selectedId} onClick={() => selectedId && toggleWatchlist(selectedId)}>{watched ? <BookmarkCheck size={17}/> : <Bookmark size={17}/>} {watched ? 'Watching' : 'Watch player'}</button>
         <div className="projection-fan">
-          <div className="projection-fan-label"><span>League projection</span><small>q10 / median / q90</small></div>
-          <div className="projection-fan-values"><span>{metric(projection?.q10)}</span><strong>{metric(projection?.q50)}</strong><span>{metric(projection?.q90)}</span></div>
-          <div className="projection-fan-track"><i style={{ left: '10%', width: '80%' }}/><b style={{ left: '50%' }}/></div>
-          <small>{projection?.relative_interval_width == null ? 'Distribution unavailable' : `${percent(projection.relative_interval_width)} interval width relative to median`}</small>
+          <ChartShell title="League projection distribution" evidence={projection?.q50 == null ? 'UNAVAILABLE' : 'DERIVED'}
+            summary={projection?.relative_interval_width == null ? 'Quantiles not emitted for this player; shown as unavailable, never zero.' : `80% interval width is ${percent(projection.relative_interval_width)} of the median — wider means less certain, not worse.`}
+            payload={{ q10: projection?.q10 ?? null, q50: projection?.q50 ?? null, q90: projection?.q90 ?? null, interval_width: projection?.interval_width ?? null }}
+            table={[{label:'q10 (floor)',value:metric(projection?.q10)},{label:'q50 (median)',value:metric(projection?.q50)},{label:'q90 (ceiling)',value:metric(projection?.q90)}]}
+            provenance="Server-computed quantile projection; benchmarked 2021–2025 out-of-sample (pinball).">
+            <DistributionStrip q10={projection?.q10} q50={projection?.q50} q90={projection?.q90} />
+          </ChartShell>
         </div>
       </section>
 
@@ -191,7 +195,8 @@ export function PlayerIntelligenceView({
             <strong>{metric(row.score)}</strong>
             <small>{row.position_rank ? `${playerPosition}${row.position_rank} · ` : ''}{row.percentile == null ? '' : `${percent(row.percentile)} percentile`}</small>
             <p>{row.reasons ?? 'Projection-led league value.'}</p>
-            <footer><span>VORP {metric(row.vorp)}</span><span>Floor {metric(row.floor_vorp)}</span><span>Upside {metric(row.upside_vorp)}</span></footer>
+            <footer><EvidenceBadge evidence="DERIVED" /></footer>
+            <VorpWaterfall rows={[{label:'VORP',value:row.vorp},{label:'Floor VORP',value:row.floor_vorp},{label:'Upside VORP',value:row.upside_vorp}]} />
           </article>)}</div>
         </section>
 

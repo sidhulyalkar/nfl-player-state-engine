@@ -11,6 +11,7 @@ import { NflHubPortal } from './components/NflHubPortal';
 import { GameDayLab } from './components/GameDayLab';
 import { SundayBoard } from './components/SundayBoard';
 import { PortfolioPortal } from './components/PortfolioPortal';
+import './tokens.css';
 import './workspace.css';
 import './shadow-workspace.css';
 
@@ -40,6 +41,9 @@ function readWorkspaceRoute(): WorkspaceRoute {
   if (typeof window === 'undefined') return { surface: 'draft' };
   const params = new URLSearchParams(window.location.search);
   const requested = params.get('workspace') as Surface | null;
+  // ?demo is the one-click front door: synthetic demo league, honestly badged,
+  // no server-side league calculations fabricated.
+  if (params.has('demo') && !requested) return { surface: 'intelligence', leagueId: 'demo-league' };
   return {
     surface: requested && surfaceKeys.has(requested) ? requested : 'draft',
     leagueId: params.get('league') || undefined,
