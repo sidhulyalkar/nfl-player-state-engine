@@ -13,7 +13,10 @@ const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '0.0.0.0';
 const pseBase = process.env.PSE_API_BASE_URL ?? 'http://localhost:8000';
-const pseTimeoutMs = Number(process.env.PSE_API_TIMEOUT_MS ?? 15_000);
+// Refresh endpoints (NFL Hub, Sunday board, draft launch) fetch upstream
+// sources and routinely exceed 15s on a cold cache; 15s here turned those
+// into opaque 502s in the browser. Default to 120s, still overridable.
+const pseTimeoutMs = Number(process.env.PSE_API_TIMEOUT_MS ?? 120_000);
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 const clientRoot = path.resolve(sourceDirectory, isProduction ? '../..' : '..');
@@ -37,6 +40,7 @@ app.all('/api/pse/*path', async (request, response) => {
     response.status(502).json({
       error: 'Player State Engine unavailable',
       detail: error instanceof Error ? error.message : 'Upstream request failed',
+      hint: `The frontend proxies /api/pse to ${pseBase}. Start the Python API from the repo root: python -m player_state_engine.api`,
     });
   }
 });
@@ -51,11 +55,20 @@ app.post('/api/copilot', async (request, response) => {
   }
 });
 
-app.get('/api/health', (_request, response) => response.json({
-  status: 'ok',
-  runtime: 'node',
-  mode: isProduction ? 'production' : 'development',
-}));
+app.get('/api/health', async (_request, response) => {
+  let pse: 'ok' | 'unreachable' = 'unreachable';
+  try {
+    const upstream = await fetch(`${pseBase}/health`, { signal: AbortSignal.timeout(2_000) });
+    if (upstream.ok) pse = 'ok';
+  } catch { /* reported below, health itself stays 200 for the frontend */ }
+  response.json({
+    status: 'ok',
+    runtime: 'node',
+    mode: isProduction ? 'production' : 'development',
+    pse_api: pse,
+    pse_api_base: pseBase,
+  });
+});
 
 async function start() {
   if (isProduction) {
