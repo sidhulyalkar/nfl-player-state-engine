@@ -1,0 +1,24 @@
+/* v0.19 Observatory reliability: faceted accuracy + champion/challenger forest.
+   Colours come from tokens.css (Okabe-Ito); meaning is never colour alone. */
+.observatory-provenance { font-size: 11px; opacity: .75; margin: 0; overflow-wrap: anywhere; }
+.accuracy-facets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.accuracy-facet h3 { font-size: 13px; margin: 0 0 6px; }
+.accuracy-facet h3 small { opacity: .7; font-weight: 400; }
+@media (max-width: 900px) { .accuracy-facets { grid-template-columns: 1fr; } }
+
+.forest-plot { display: grid; gap: 6px; }
+.forest-row { display: grid; grid-template-columns: 190px 1fr 130px; align-items: center; gap: 10px; font-size: 12px; }
+.forest-row.overall { font-weight: 700; }
+.forest-label { text-transform: capitalize; overflow-wrap: anywhere; }
+.forest-track { position: relative; height: 14px; }
+.forest-zero { position: absolute; left: 50%; top: 0; width: 1px; height: 14px; background: currentColor; opacity: .55; }
+.forest-ci { position: absolute; top: 6px; height: 2px; background: var(--viz-uncertainty); }
+.forest-point { position: absolute; top: 3px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--viz-positive); transform: translateX(-50%); }
+.forest-value small { opacity: .7; font-weight: 400; }
+.forest-axis { display: flex; justify-content: space-between; font-size: 11px; opacity: .7;
+  margin-left: 200px; margin-right: 140px; }
+@media (max-width: 700px) {
+  .forest-row { grid-template-columns: 110px 1fr 96px; }
+  .forest-axis { margin-left: 120px; margin-right: 106px; }
+}

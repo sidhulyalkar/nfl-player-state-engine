@@ -534,6 +534,10 @@ export interface ModelDiagnosticRow {
   mean_interval_width?: number;
   lower_miss_rate?: number;
   upper_miss_rate?: number;
+  /** Empirical share of outcomes at or below each quantile (nominal .10/.50/.90). */
+  coverage_q10?: number;
+  coverage_q50?: number;
+  coverage_q90?: number;
   pinball_q10?: number;
   pinball_q50?: number;
   pinball_q90?: number;
@@ -542,18 +546,45 @@ export interface ModelDiagnosticRow {
   crossed_quantile_rate_before_repair?: number;
 }
 
+export interface MethodComparisonRow {
+  scope: string;
+  position?: string;
+  challenger: string;
+  paired_rows: number;
+  champion_mean_pinball: number;
+  challenger_mean_pinball: number;
+  /** Challenger minus champion; positive = champion had lower pinball loss. */
+  pinball_effect_challenger_minus_champion: number;
+  ci95_low: number;
+  ci95_high: number;
+  champion_80_coverage: number;
+  challenger_80_coverage: number;
+}
+
 export interface ModelDiagnosticsResponse {
   data_mode: string;
   authority: string;
-  target_coverage: number;
+  target_coverage?: number;
   method: string;
   target: string;
-  minimum_rows: number;
-  artifact: ArtifactMetadata;
+  minimum_rows?: number;
+  error?: string;
+  artifact?: ArtifactMetadata & { method_rows?: number };
+  evidence?: {
+    badge: string;
+    inputs: string;
+    basis: string;
+    window?: { seasons: number[]; season_min: number | null; season_max: number | null };
+    rows_evaluated?: number;
+    comparison_badge?: string;
+    comparison_ci_badge?: string;
+    comparison_ci_note?: string;
+  };
   overall: ModelDiagnosticRow;
   by_position: ModelDiagnosticRow[];
   by_season: ModelDiagnosticRow[];
   by_position_season: ModelDiagnosticRow[];
+  method_comparison?: MethodComparisonRow[];
 }
 
 export interface ModelObservatoryResponse {

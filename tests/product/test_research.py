@@ -204,3 +204,90 @@ def test_team_context_exposes_only_pregame_fields_and_metric_ranks(tmp_path: Pat
     filtered = team_context_response(team_context, season=2025, week=2, team="BBB")
     assert filtered["total_matches"] == 1
     assert filtered["teams"][0]["play_volume_rank"] == 2.0
+
+
+def _write_diagnostics_artifact(root: Path, *, with_challenger: bool) -> Path:
+    benchmark = root / "benchmark"
+    target = benchmark / "fantasy_points_ppr"
+    target.mkdir(parents=True)
+    rows = []
+    for index, actual in enumerate([5.0, 15.0, 25.0, 35.0]):
+        rows.append(
+            {
+                "season": 2024,
+                "week": index + 1,
+                "player_id": "qb-a",
+                "position": "QB",
+                "method": "quantile_engine",
+                "fantasy_points_ppr_q10": 10.0,
+                "fantasy_points_ppr_q50": 20.0,
+                "fantasy_points_ppr_q90": 30.0,
+                "actual": actual,
+            }
+        )
+        if with_challenger:
+            rows.append(
+                {
+                    "season": 2024,
+                    "week": index + 1,
+                    "player_id": "qb-a",
+                    "position": "QB",
+                    "method": "rolling_5",
+                    "fantasy_points_ppr_q10": 0.0,
+                    "fantasy_points_ppr_q50": 10.0,
+                    "fantasy_points_ppr_q90": 20.0,
+                    "actual": actual,
+                }
+            )
+    pd.DataFrame(rows).to_csv(target / "fantasy_points_ppr_predictions.csv", index=False)
+    return benchmark
+
+
+def test_diagnostics_quantile_coverage_provenance_and_forest(tmp_path: Path) -> None:
+    repository = ResearchArtifacts(
+        benchmark_root=_write_diagnostics_artifact(tmp_path, with_challenger=True)
+    )
+    response = repository.diagnostics(minimum_rows=2)
+
+    overall = response["overall"]
+    assert overall["rows"] == 4
+    assert overall["coverage_q10"] == 0.25
+    assert overall["coverage_q50"] == 0.5
+    assert overall["coverage_q90"] == 0.75
+    assert overall["empirical_80_coverage"] == 0.5
+    assert response["by_position"][0]["coverage_q50"] == 0.5
+
+    evidence = response["evidence"]
+    assert evidence["badge"] == "DERIVED"
+    assert evidence["inputs"] == "OBSERVED"
+    assert evidence["window"] == {"seasons": [2024], "season_min": 2024, "season_max": 2024}
+    assert evidence["rows_evaluated"] == 4
+    assert evidence["comparison_badge"] == "DERIVED"
+    assert evidence["comparison_ci_badge"] == "NOT VALIDATED"
+    assert response["artifact"]["row_count"] == 8
+    assert response["artifact"]["method_rows"] == 4
+
+    comparison = response["method_comparison"]
+    assert [row["scope"] for row in comparison] == ["overall", "position"]
+    forest = comparison[0]
+    assert forest["challenger"] == "rolling_5"
+    assert forest["paired_rows"] == 4
+    # Challenger quantiles sit 10 pts low on every row: champion must win.
+    assert forest["pinball_effect_challenger_minus_champion"] > 0
+    assert forest["challenger_mean_pinball"] > forest["champion_mean_pinball"]
+    assert forest["ci95_low"] <= forest["pinball_effect_challenger_minus_champion"]
+    assert forest["pinball_effect_challenger_minus_champion"] <= forest["ci95_high"]
+    assert forest["champion_80_coverage"] == 0.5
+    assert forest["challenger_80_coverage"] == 0.5
+
+
+def test_diagnostics_without_challenger_reports_unavailable_comparison(
+    tmp_path: Path,
+) -> None:
+    repository = ResearchArtifacts(
+        benchmark_root=_write_diagnostics_artifact(tmp_path, with_challenger=False)
+    )
+    response = repository.diagnostics(minimum_rows=2)
+    assert response["method_comparison"] == []
+    assert response["evidence"]["comparison_badge"] == "UNAVAILABLE"
+    assert response["overall"]["coverage_q90"] == 0.75
